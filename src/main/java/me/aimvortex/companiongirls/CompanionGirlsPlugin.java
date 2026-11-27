@@ -549,10 +549,9 @@ public final class CompanionGirlsPlugin extends JavaPlugin
                             "settings.companion.silent",
                             false));
 
-            entity.setCollidable(
-                    getConfig().getBoolean(
-                            "settings.companion.collidable",
-                            false));
+            // Entity#setCollidable(boolean) is not available
+            // in the Paper API used by this project.
+            // Do not call it here; this was causing the build error.
 
             if (entity instanceof Player npcPlayer
                     && getConfig().getBoolean(
