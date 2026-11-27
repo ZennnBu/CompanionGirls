@@ -1392,10 +1392,11 @@ public class CompanionGirlsPlugin extends JavaPlugin
             );
         }
 
+
         return Collections.emptyList();
     }
 
-        private List<String> filter(
+    private List<String> filter(
             List<String> options,
             String input) {
 
@@ -1410,4 +1411,4 @@ public class CompanionGirlsPlugin extends JavaPlugin
 
         return results;
     }
-        }
+}
