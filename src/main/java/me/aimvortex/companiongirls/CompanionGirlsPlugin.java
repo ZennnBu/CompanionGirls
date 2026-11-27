@@ -1395,24 +1395,19 @@ public class CompanionGirlsPlugin extends JavaPlugin
         return Collections.emptyList();
     }
 
-    private List<String> filter(
+        private List<String> filter(
             List<String> options,
             String input) {
 
-        List<String> results =
-                new ArrayList<>();
+        List<String> results = new ArrayList<>();
 
         for (String option : options) {
-
             if (option.toLowerCase(Locale.ROOT)
-                    .startsWith(
-                            input.toLowerCase(Locale.ROOT)
-                    )) {
-
+                    .startsWith(input.toLowerCase(Locale.ROOT))) {
                 results.add(option);
             }
         }
 
         return results;
     }
-                }
+        }
