@@ -2,9 +2,9 @@
 package me.aimvortex.companiongirls;
 
 import net.citizensnpcs.api.CitizensAPI;
+import net.citizensnpcs.api.event.NPCRightClickEvent;
 import net.citizensnpcs.api.npc.NPC;
 import net.citizensnpcs.trait.SkinTrait;
-
 import org.bukkit.Bukkit;
 import org.bukkit.ChatColor;
 import org.bukkit.Color;
@@ -18,6 +18,8 @@ import org.bukkit.command.TabCompleter;
 import org.bukkit.entity.Entity;
 import org.bukkit.entity.EntityType;
 import org.bukkit.entity.Player;
+import org.bukkit.event.EventHandler;
+import org.bukkit.event.Listener;
 import org.bukkit.inventory.ItemStack;
 import org.bukkit.inventory.meta.LeatherArmorMeta;
 import org.bukkit.plugin.java.JavaPlugin;
@@ -30,71 +32,63 @@ import java.util.List;
 import java.util.Locale;
 import java.util.Map;
 import java.util.UUID;
+import java.util.concurrent.ThreadLocalRandom;
+import java.util.regex.Matcher;
+import java.util.regex.Pattern;
 
 public final class CompanionGirlsPlugin extends JavaPlugin
-        implements CommandExecutor, TabCompleter {
+        implements CommandExecutor, TabCompleter, Listener {
 
     private final Map<UUID, Integer> companions = new HashMap<>();
     private final Map<UUID, String> companionNames = new HashMap<>();
     private final Map<UUID, Boolean> following = new HashMap<>();
+    private final Map<UUID, Long> talkCooldowns = new HashMap<>();
 
     private BukkitTask followTask;
 
-    private static final List<String> CHARACTERS = List.of(
-            "luna",
-            "yuki",
-            "sakura",
-            "kira",
-            "miyu"
-    );
+    private static final List<String> CHARACTERS =
+            List.of("luna", "yuki", "sakura", "kira", "miyu");
 
-    private static final String PREFIX =
-            ChatColor.LIGHT_PURPLE + "" +
-            ChatColor.BOLD + "CompanionGirls " +
-            ChatColor.DARK_GRAY + "» " +
-            ChatColor.RESET;
+    private static final Pattern HEX_PATTERN =
+            Pattern.compile("&#([A-Fa-f0-9]{6})");
 
     @Override
     public void onEnable() {
-
         if (Bukkit.getPluginManager().getPlugin("Citizens") == null
-                || !Bukkit.getPluginManager()
-                .isPluginEnabled("Citizens")
+                || !Bukkit.getPluginManager().isPluginEnabled("Citizens")
                 || !CitizensAPI.hasImplementation()) {
-
-            getLogger().severe(
-                    "Citizens is missing or not enabled!"
-            );
-
-            getServer().getPluginManager().disablePlugin(this);
+            getLogger().severe("Citizens is missing or disabled!");
+            Bukkit.getPluginManager().disablePlugin(this);
             return;
         }
 
         if (getCommand("companion") == null) {
-            getLogger().severe(
-                    "Command 'companion' is missing from plugin.yml!"
-            );
-
-            getServer().getPluginManager().disablePlugin(this);
+            getLogger().severe("Command companion is missing from plugin.yml!");
+            Bukkit.getPluginManager().disablePlugin(this);
             return;
         }
 
-        setupConfig();
-        loadCompanions();
+        saveDefaultConfig();
+        getConfig().options().copyDefaults(true);
+        saveConfig();
+
+        getServer().getPluginManager().registerEvents(this, this);
 
         getCommand("companion").setExecutor(this);
         getCommand("companion").setTabCompleter(this);
 
-        startFollowTask();
+        loadCompanions();
 
-        getLogger().info(
-                "CompanionGirls enabled with Citizens Player NPCs!"
-        );
+        if (getConfig().getBoolean(
+                "settings.navigation.enabled", true)) {
+            startFollowTask();
+        }
+
+        getLogger().info("CompanionGirls enabled!");
     }
 
     @Override
     public void onDisable() {
-
         if (followTask != null) {
             followTask.cancel();
         }
@@ -104,38 +98,110 @@ public final class CompanionGirlsPlugin extends JavaPlugin
         if (CitizensAPI.hasImplementation()) {
             CitizensAPI.getNPCRegistry().saveToStore();
         }
-
-        getLogger().info("CompanionGirls disabled!");
     }
 
-    private void setupConfig() {
+    // --------------------------------------------------
+    // COLOR
+    // --------------------------------------------------
 
-        getConfig().addDefault(
-                "characters.luna.skin", "Notch"
-        );
+    private String color(String text) {
+        if (text == null) {
+            return "";
+        }
 
-        getConfig().addDefault(
-                "characters.yuki.skin", "jeb_"
-        );
+        Matcher matcher = HEX_PATTERN.matcher(text);
+        StringBuffer output = new StringBuffer();
 
-        getConfig().addDefault(
-                "characters.sakura.skin", "Alex"
-        );
+        while (matcher.find()) {
+            try {
+                net.md_5.bungee.api.ChatColor hex =
+                        net.md_5.bungee.api.ChatColor.of(
+                                "#" + matcher.group(1));
 
-        getConfig().addDefault(
-                "characters.kira.skin", "Steve"
-        );
+                matcher.appendReplacement(
+                        output,
+                        Matcher.quoteReplacement(hex.toString()));
 
-        getConfig().addDefault(
-                "characters.miyu.skin", "Dinnerbone"
-        );
+            } catch (IllegalArgumentException ignored) {
+                matcher.appendReplacement(
+                        output,
+                        Matcher.quoteReplacement(matcher.group()));
+            }
+        }
 
-        getConfig().options().copyDefaults(true);
-        saveConfig();
+        matcher.appendTail(output);
+
+        return ChatColor.translateAlternateColorCodes(
+                '&', output.toString());
     }
+
+    private String prefix() {
+        return color(getConfig().getString(
+                "settings.prefix",
+                "&d&lCompanionGirls &8» &r"));
+    }
+
+    private String characterPath(String name) {
+        return "characters."
+                + name.toLowerCase(Locale.ROOT)
+                + ".";
+    }
+
+    private String capitalize(String value) {
+        if (value == null || value.isEmpty()) {
+            return value;
+        }
+
+        return value.substring(0, 1).toUpperCase(Locale.ROOT)
+                + value.substring(1);
+    }
+
+    // --------------------------------------------------
+    // CHARACTER CONFIG
+    // --------------------------------------------------
+
+    private boolean characterEnabled(String name) {
+        return getConfig().getBoolean(
+                characterPath(name) + "enabled", true);
+    }
+
+    private String characterDisplayName(String name) {
+        String path = characterPath(name);
+
+        String configured = getConfig().getString(
+                path + "display-name",
+                getConfig().getString(
+                        "settings.name.format",
+                        "&d&l{character}")
+                        .replace("{character}", capitalize(name)));
+
+        return color(configured.replace(
+                "{character}", capitalize(name)));
+    }
+
+    private Color characterArmorColor(String name) {
+        String hex = getConfig().getString(
+                characterPath(name) + "color",
+                "#AA00FF");
+
+        try {
+            if (hex.startsWith("#") && hex.length() == 7) {
+                return Color.fromRGB(
+                        Integer.parseInt(hex.substring(1, 3), 16),
+                        Integer.parseInt(hex.substring(3, 5), 16),
+                        Integer.parseInt(hex.substring(5, 7), 16));
+            }
+        } catch (NumberFormatException ignored) {
+        }
+
+        return Color.fromRGB(170, 0, 255);
+    }
+
+    // --------------------------------------------------
+    // SAVING / LOADING
+    // --------------------------------------------------
 
     private void loadCompanions() {
-
         if (!getConfig().isConfigurationSection("owners")) {
             return;
         }
@@ -145,104 +211,88 @@ public final class CompanionGirlsPlugin extends JavaPlugin
                         .getKeys(false)) {
 
             try {
-
-                UUID playerUUID = UUID.fromString(key);
+                UUID owner = UUID.fromString(key);
 
                 int npcId = getConfig().getInt(
-                        "owners." + key + ".npcId"
-                );
+                        "owners." + key + ".npcId");
 
                 String name = getConfig().getString(
                         "owners." + key + ".character",
-                        "luna"
-                );
+                        "luna");
 
                 NPC npc = CitizensAPI.getNPCRegistry()
                         .getById(npcId);
 
                 if (npc == null) {
                     getLogger().warning(
-                            "Companion NPC ID " + npcId +
-                            " was not found for " + key
-                    );
+                            "Saved NPC " + npcId + " was not found.");
                     continue;
                 }
 
-                companions.put(playerUUID, npcId);
-                companionNames.put(playerUUID, name);
+                companions.put(owner, npcId);
+                companionNames.put(owner, name);
 
-                following.put(
-                        playerUUID,
+                following.put(owner,
                         getConfig().getBoolean(
                                 "owners." + key + ".following",
-                                true
-                        )
-                );
+                                true));
 
-            } catch (IllegalArgumentException exception) {
-
+            } catch (IllegalArgumentException ex) {
                 getLogger().warning(
-                        "Invalid companion owner UUID: " + key
-                );
+                        "Invalid owner UUID in config: " + key);
             }
         }
     }
 
     private void saveCompanions() {
-
         getConfig().set("owners", null);
 
-        for (UUID playerUUID : companions.keySet()) {
-
-            String path = "owners." + playerUUID;
+        for (UUID owner : companions.keySet()) {
+            String path = "owners." + owner;
 
             getConfig().set(
                     path + ".npcId",
-                    companions.get(playerUUID)
-            );
+                    companions.get(owner));
 
             getConfig().set(
                     path + ".character",
-                    companionNames.getOrDefault(
-                            playerUUID,
-                            "luna"
-                    )
-            );
+                    companionNames.getOrDefault(owner, "luna"));
 
             getConfig().set(
                     path + ".following",
-                    following.getOrDefault(
-                            playerUUID,
-                            true
-                    )
-            );
+                    following.getOrDefault(owner, true));
         }
 
         saveConfig();
     }
 
+    // --------------------------------------------------
+    // FOLLOW NAVIGATION
+    // --------------------------------------------------
+
     private void startFollowTask() {
+        long interval = Math.max(
+                1L,
+                getConfig().getLong(
+                        "settings.navigation.update-interval",
+                        10L));
 
         followTask = Bukkit.getScheduler().runTaskTimer(
                 this,
                 () -> {
-
-                    for (UUID playerUUID :
+                    for (UUID owner :
                             new ArrayList<>(companions.keySet())) {
 
-                        Player player =
-                                Bukkit.getPlayer(playerUUID);
+                        Player player = Bukkit.getPlayer(owner);
 
-                        if (player == null || !player.isOnline()) {
+                        if (player == null
+                                || !player.isOnline()
+                                || !following.getOrDefault(
+                                        owner, false)) {
                             continue;
                         }
 
-                        if (!following.getOrDefault(
-                                playerUUID, false)) {
-                            continue;
-                        }
-
-                        NPC npc = getCompanion(playerUUID);
+                        NPC npc = getCompanion(owner);
 
                         if (npc == null || !npc.isSpawned()) {
                             continue;
@@ -257,61 +307,73 @@ public final class CompanionGirlsPlugin extends JavaPlugin
                         if (!entity.getWorld().equals(
                                 player.getWorld())) {
 
-                            entity.teleport(
-                                    player.getLocation()
-                            );
-
+                            entity.teleport(player.getLocation());
                             npc.getNavigator().cancelNavigation();
                             continue;
                         }
 
-                        double distance =
-                                entity.getLocation()
-                                        .distanceSquared(
-                                                player.getLocation()
-                                        );
+                        double distanceSquared =
+                                entity.getLocation().distanceSquared(
+                                        player.getLocation());
 
-                        if (distance > 144) {
+                        double teleportDistance =
+                                getConfig().getDouble(
+                                        "settings.navigation.teleport-distance",
+                                        16.0);
+
+                        if (distanceSquared
+                                > teleportDistance * teleportDistance) {
 
                             Location target =
-                                    player.getLocation().clone();
-
-                            target.add(1, 0, 1);
+                                    player.getLocation().clone().add(
+                                            getConfig().getDouble(
+                                                    "settings.navigation.teleport-offset.x",
+                                                    1.0),
+                                            getConfig().getDouble(
+                                                    "settings.navigation.teleport-offset.y",
+                                                    0.0),
+                                            getConfig().getDouble(
+                                                    "settings.navigation.teleport-offset.z",
+                                                    1.0));
 
                             entity.teleport(target);
-
                             npc.getNavigator().cancelNavigation();
-
                             continue;
                         }
 
-                        if (distance > 4) {
+                        double startDistance =
+                                getConfig().getDouble(
+                                        "settings.navigation.start-follow-distance",
+                                        4.0);
 
-                            if (!npc.getNavigator()
-                                    .isNavigating()) {
+                        double stopDistance =
+                                getConfig().getDouble(
+                                        "settings.navigation.follow-distance",
+                                        3.0);
 
+                        if (distanceSquared
+                                > startDistance * startDistance) {
+
+                            if (!npc.getNavigator().isNavigating()) {
                                 npc.getNavigator().setTarget(
-                                        player,
-                                        false
-                                );
+                                        player, false);
                             }
 
-                        } else {
+                        } else if (distanceSquared
+                                <= stopDistance * stopDistance
+                                && npc.getNavigator().isNavigating()) {
 
-                            if (npc.getNavigator()
-                                    .isNavigating()) {
-
-                                npc.getNavigator()
-                                        .cancelNavigation();
-                            }
+                            npc.getNavigator().cancelNavigation();
                         }
                     }
-
                 },
                 20L,
-                10L
-        );
+                interval);
     }
+
+    // --------------------------------------------------
+    // COMMANDS
+    // --------------------------------------------------
 
     @Override
     public boolean onCommand(
@@ -321,11 +383,8 @@ public final class CompanionGirlsPlugin extends JavaPlugin
             String[] args) {
 
         if (!(sender instanceof Player player)) {
-
             sender.sendMessage(
-                    "This command can only be used by a player."
-            );
-
+                    "This command can only be used by a player.");
             return true;
         }
 
@@ -334,20 +393,12 @@ public final class CompanionGirlsPlugin extends JavaPlugin
             return true;
         }
 
-        String subcommand =
-                args[0].toLowerCase(Locale.ROOT);
-
-        switch (subcommand) {
+        switch (args[0].toLowerCase(Locale.ROOT)) {
 
             case "spawn" -> {
-
                 if (args.length < 2) {
-
-                    player.sendMessage(
-                            PREFIX + ChatColor.RED +
-                            "Usage: /companion spawn <name>"
-                    );
-
+                    player.sendMessage(prefix()
+                            + color("&cUsage: /companion spawn <name>"));
                     return true;
                 }
 
@@ -355,247 +406,208 @@ public final class CompanionGirlsPlugin extends JavaPlugin
             }
 
             case "follow" -> {
-
                 if (!hasCompanion(player)) {
-
-                    player.sendMessage(
-                            PREFIX + ChatColor.RED +
-                            "You don't have a companion!"
-                    );
-
+                    player.sendMessage(prefix()
+                            + color("&cYou don't have a companion!"));
                     return true;
                 }
 
-                following.put(
-                        player.getUniqueId(),
-                        true
-                );
+                following.put(player.getUniqueId(), true);
 
-                player.sendMessage(
-                        PREFIX + ChatColor.GREEN +
-                        "Your companion is following you!"
-                );
+                player.sendMessage(prefix()
+                        + color("&aYour companion is following you!"));
             }
 
             case "stay" -> {
-
                 if (!hasCompanion(player)) {
-
-                    player.sendMessage(
-                            PREFIX + ChatColor.RED +
-                            "You don't have a companion!"
-                    );
-
+                    player.sendMessage(prefix()
+                            + color("&cYou don't have a companion!"));
                     return true;
                 }
 
-                following.put(
-                        player.getUniqueId(),
-                        false
-                );
+                following.put(player.getUniqueId(), false);
 
-                NPC npc = getCompanion(
-                        player.getUniqueId()
-                );
+                NPC npc = getCompanion(player.getUniqueId());
 
                 if (npc != null) {
                     npc.getNavigator().cancelNavigation();
                 }
 
-                player.sendMessage(
-                        PREFIX + ChatColor.AQUA +
-                        "Your companion will stay here."
-                );
+                player.sendMessage(prefix()
+                        + color("&bYour companion will stay here."));
             }
 
-            case "talk" -> {
-
-                if (!hasCompanion(player)) {
-
-                    player.sendMessage(
-                            PREFIX + ChatColor.RED +
-                            "You don't have a companion!"
-                    );
-
-                    return true;
-                }
-
-                talk(player);
-            }
+            case "talk" -> talk(player);
 
             case "remove" -> removeCompanion(player);
 
             case "list" -> {
+                player.sendMessage(prefix()
+                        + color("&7Available companions:"));
 
-                player.sendMessage(
-                        PREFIX + ChatColor.WHITE +
-                        "Available companions:"
-                );
-
-                player.sendMessage(
-                        ChatColor.LIGHT_PURPLE +
-                        "Luna, Yuki, Sakura, Kira, Miyu"
-                );
+                for (String name : CHARACTERS) {
+                    if (characterEnabled(name)) {
+                        player.sendMessage(
+                                characterDisplayName(name));
+                    }
+                }
             }
 
             default -> sendHelp(player);
         }
 
         saveCompanions();
-
         return true;
     }
 
+    // --------------------------------------------------
+    // SPAWN
+    // --------------------------------------------------
+
     private void spawnCompanion(
             Player player,
-            String characterName) {
+            String requestedName) {
 
-        String name =
-                characterName.toLowerCase(Locale.ROOT);
+        String name = requestedName.toLowerCase(
+                Locale.ROOT);
 
-        if (!CHARACTERS.contains(name)) {
+        if (!CHARACTERS.contains(name)
+                || !characterEnabled(name)) {
 
-            player.sendMessage(
-                    PREFIX + ChatColor.RED +
-                    "Unknown character!"
-            );
+            player.sendMessage(prefix()
+                    + color("&cUnknown or disabled character."));
 
-            player.sendMessage(
-                    PREFIX + ChatColor.GRAY +
-                    "Available: Luna, Yuki, Sakura, Kira, Miyu"
-            );
+            player.sendMessage(prefix()
+                    + color("&7Available: Luna, Yuki, Sakura, Kira, Miyu"));
 
             return;
         }
 
-        removeCompanionSilently(player);
+        UUID owner = player.getUniqueId();
+
+        if (companions.containsKey(owner)) {
+            removeCompanionSilently(player);
+        }
 
         String skinName = getConfig().getString(
-                "characters." + name + ".skin",
-                "Notch"
-        );
+                characterPath(name) + "skin",
+                "Notch");
 
         if (skinName == null || skinName.isBlank()) {
             skinName = "Notch";
         }
 
-        String displayName =
-                getCharacterColor(name).toString() +
-                ChatColor.BOLD +
-                capitalize(name);
-
         NPC npc = CitizensAPI.getNPCRegistry()
                 .createNPC(
                         EntityType.PLAYER,
-                        displayName
-                );
+                        characterDisplayName(name));
 
-        npc.setProtected(true);
+        npc.setProtected(
+                getConfig().getBoolean(
+                        "settings.companion.invulnerable",
+                        true));
+
         npc.setUseMinecraftAI(false);
 
-        SkinTrait skinTrait =
-                npc.getOrAddTrait(SkinTrait.class);
+        if (getConfig().getBoolean(
+                "settings.skins.enabled", true)) {
 
-        skinTrait.setFetchDefaultSkin(false);
-        skinTrait.setSkinName(skinName, true);
+            SkinTrait skin = npc.getOrAddTrait(
+                    SkinTrait.class);
 
-        boolean spawned = npc.spawn(
-                player.getLocation()
-        );
+            skin.setFetchDefaultSkin(
+                    getConfig().getBoolean(
+                            "settings.skins.fetch-default-skin",
+                            false));
 
-        if (!spawned) {
+            skin.setShouldUpdateSkins(
+                    getConfig().getBoolean(
+                            "settings.skins.update-skin-on-spawn",
+                            true));
 
+            skin.setSkinName(
+                    skinName,
+                    getConfig().getBoolean(
+                            "settings.skins.update-skin-on-spawn",
+                            true));
+        }
+
+        if (!npc.spawn(player.getLocation())) {
             npc.destroy();
 
-            player.sendMessage(
-                    PREFIX + ChatColor.RED +
-                    "Couldn't spawn your companion here!"
-            );
+            player.sendMessage(prefix()
+                    + color("&cCouldn't spawn your companion here."));
 
             return;
         }
 
         Entity entity = npc.getEntity();
 
-        if (entity instanceof Player npcPlayer) {
-            equipCharacter(npcPlayer, name);
+        if (entity != null) {
+            entity.setSilent(
+                    getConfig().getBoolean(
+                            "settings.companion.silent",
+                            false));
+
+            entity.setCollidable(
+                    getConfig().getBoolean(
+                            "settings.companion.collidable",
+                            false));
+
+            if (entity instanceof Player npcPlayer
+                    && getConfig().getBoolean(
+                            "settings.outfit.enabled", true)
+                    && getConfig().getBoolean(
+                            "settings.outfit.leather-armor", true)) {
+
+                equipCharacter(npcPlayer, name);
+            }
         }
 
-        companions.put(
-                player.getUniqueId(),
-                npc.getId()
-        );
-
-        companionNames.put(
-                player.getUniqueId(),
-                name
-        );
-
-        following.put(
-                player.getUniqueId(),
-                true
-        );
+        companions.put(owner, npc.getId());
+        companionNames.put(owner, name);
+        following.put(owner, true);
 
         saveCompanions();
 
-        player.sendMessage(
-                PREFIX + ChatColor.GREEN +
-                "You summoned " +
-                getCharacterColor(name) +
-                capitalize(name) +
-                ChatColor.GREEN + "!"
-        );
+        player.sendMessage(prefix()
+                + color("&aYou summoned ")
+                + characterDisplayName(name)
+                + color("&a!"));
 
-        player.sendMessage(
-                PREFIX + ChatColor.GRAY +
-                "Skin: " + ChatColor.AQUA +
-                skinName
-        );
+        player.sendMessage(prefix()
+                + color("&7Skin: &b" + skinName));
 
-        player.sendMessage(
-                PREFIX + ChatColor.GRAY +
-                "Use /companion talk to interact."
-        );
+        player.sendMessage(prefix()
+                + color("&7Use &d/companion talk &7to interact."));
     }
+
+    // --------------------------------------------------
+    // OUTFIT
+    // --------------------------------------------------
 
     private void equipCharacter(
             Player npcPlayer,
             String name) {
 
-        Color color = getArmorColor(name);
+        Color armorColor = characterArmorColor(name);
 
         npcPlayer.getInventory().setHelmet(
-                createLeatherArmor(
-                        Material.LEATHER_HELMET,
-                        color
-                )
-        );
+                leather(Material.LEATHER_HELMET, armorColor));
 
         npcPlayer.getInventory().setChestplate(
-                createLeatherArmor(
-                        Material.LEATHER_CHESTPLATE,
-                        color
-                )
-        );
+                leather(Material.LEATHER_CHESTPLATE, armorColor));
 
         npcPlayer.getInventory().setLeggings(
-                createLeatherArmor(
-                        Material.LEATHER_LEGGINGS,
-                        color
-                )
-        );
+                leather(Material.LEATHER_LEGGINGS, armorColor));
 
         npcPlayer.getInventory().setBoots(
-                createLeatherArmor(
-                        Material.LEATHER_BOOTS,
-                        color
-                )
-        );
+                leather(Material.LEATHER_BOOTS, armorColor));
     }
 
-    private ItemStack createLeatherArmor(
+    private ItemStack leather(
             Material material,
-            Color color) {
+            Color armorColor) {
 
         ItemStack item = new ItemStack(material);
 
@@ -603,247 +615,242 @@ public final class CompanionGirlsPlugin extends JavaPlugin
                 (LeatherArmorMeta) item.getItemMeta();
 
         if (meta != null) {
-            meta.setColor(color);
+            meta.setColor(armorColor);
             item.setItemMeta(meta);
         }
 
         return item;
     }
 
-    private Color getArmorColor(String name) {
+    // --------------------------------------------------
+    // NPC INTERACTION
+    // --------------------------------------------------
 
-        return switch (name.toLowerCase(Locale.ROOT)) {
+    @EventHandler
+    public void onNpcRightClick(
+            NPCRightClickEvent event) {
 
-            case "luna" ->
-                    Color.fromRGB(170, 0, 255);
+        NPC npc = event.getNPC();
 
-            case "yuki" ->
-                    Color.fromRGB(85, 220, 255);
+        for (Map.Entry<UUID, Integer> entry :
+                companions.entrySet()) {
 
-            case "sakura" ->
-                    Color.fromRGB(255, 105, 180);
+            if (entry.getValue() != npc.getId()) {
+                continue;
+            }
 
-            case "kira" ->
-                    Color.fromRGB(255, 215, 0);
+            Player clicker = event.getClicker();
 
-            default ->
-                    Color.fromRGB(180, 100, 255);
-        };
+            boolean ownerOnly = getConfig().getBoolean(
+                    "settings.interaction.owner-only",
+                    true);
+
+            if (ownerOnly
+                    && !entry.getKey().equals(
+                            clicker.getUniqueId())) {
+
+                clicker.sendMessage(prefix()
+                        + color("&cThis companion belongs to someone else."));
+
+                return;
+            }
+
+            if (getConfig().getBoolean(
+                    "settings.interaction.enabled", true)) {
+
+                talk(clicker);
+            }
+
+            return;
+        }
     }
 
+    // --------------------------------------------------
+    // DIALOGUE
+    // --------------------------------------------------
+
     private void talk(Player player) {
+        UUID owner = player.getUniqueId();
 
-        UUID playerUUID = player.getUniqueId();
-
-        NPC npc = getCompanion(playerUUID);
+        NPC npc = getCompanion(owner);
 
         if (npc == null || !npc.isSpawned()) {
+            player.sendMessage(prefix()
+                    + color("&cYou don't have a spawned companion!"));
             return;
         }
 
-        String name = companionNames.getOrDefault(
-                playerUUID,
-                "luna"
-        );
+        long now = System.currentTimeMillis();
 
-        String dialogue = getDialogue(name);
+        long cooldown = Math.max(
+                0L,
+                getConfig().getLong(
+                        "settings.interaction.dialogue-cooldown",
+                        3L)) * 1000L;
+
+        long last = talkCooldowns.getOrDefault(
+                owner, 0L);
+
+        if (now - last < cooldown) {
+            return;
+        }
+
+        talkCooldowns.put(owner, now);
+
+        String name = companionNames.getOrDefault(
+                owner, "luna");
+
+        List<String> lines = getConfig().getStringList(
+                characterPath(name) + "dialogue");
+
+        String line;
+
+        if (lines.isEmpty()) {
+            line = "&dLet's go on an adventure!";
+        } else {
+            line = lines.get(
+                    ThreadLocalRandom.current()
+                            .nextInt(lines.size()));
+        }
 
         player.sendMessage(
-                getCharacterColor(name).toString() +
-                ChatColor.BOLD +
-                capitalize(name) +
-                ChatColor.WHITE +
-                " » " +
-                ChatColor.LIGHT_PURPLE +
-                dialogue
-        );
+                characterDisplayName(name)
+                        + color(" &8» &r" + line));
 
-        Entity entity = npc.getEntity();
+        if (getConfig().getBoolean(
+                "settings.interaction.particles-on-talk", true)
+                && getConfig().getBoolean(
+                        "settings.particles.enabled", true)) {
 
-        if (entity != null) {
+            Entity entity = npc.getEntity();
 
-            entity.getWorld().spawnParticle(
-                    Particle.HEART,
-                    entity.getLocation().add(0, 2, 0),
-                    3,
-                    0.3,
-                    0.3,
-                    0.3,
-                    0.01
-            );
+            if (entity != null) {
+                Particle particle =
+                        configuredParticle(name);
+
+                entity.getWorld().spawnParticle(
+                        particle,
+                        entity.getLocation().clone().add(0, 2, 0),
+                        Math.max(
+                                0,
+                                getConfig().getInt(
+                                        "settings.particles.amount",
+                                        3)),
+                        0.3,
+                        0.3,
+                        0.3,
+                        0.01);
+            }
         }
     }
 
-    private String getDialogue(String name) {
+    private Particle configuredParticle(String name) {
+        String value = getConfig().getString(
+                characterPath(name) + "particle",
+                "HEART");
 
-        return switch (name) {
+        if ("WITCH".equalsIgnoreCase(value)) {
+            value = "SPELL_WITCH";
+        }
 
-            case "luna" ->
-                    "The moon looks beautiful tonight!";
+        try {
+            return Particle.valueOf(
+                    value.toUpperCase(Locale.ROOT));
 
-            case "yuki" ->
-                    "Stay warm! It's cold here.";
+        } catch (IllegalArgumentException
+                 | NullPointerException ex) {
 
-            case "sakura" ->
-                    "Let's explore this world together!";
+            getLogger().warning(
+                    "Invalid particle for "
+                            + name
+                            + ": "
+                            + value
+                            + ". Using HEART.");
 
-            case "kira" ->
-                    "I'll protect our adventure!";
-
-            case "miyu" ->
-                    "I'm happy to be here with you!";
-
-            default ->
-                    "Let's go on an adventure!";
-        };
+            return Particle.HEART;
+        }
     }
+
+    // --------------------------------------------------
+    // REMOVE
+    // --------------------------------------------------
 
     private void removeCompanion(Player player) {
-
-        boolean existed =
-                companions.containsKey(
-                        player.getUniqueId()
-                );
+        boolean had = companions.containsKey(
+                player.getUniqueId());
 
         removeCompanionSilently(player);
-
         saveCompanions();
 
-        if (existed) {
-
-            player.sendMessage(
-                    PREFIX + ChatColor.YELLOW +
-                    "Your companion was removed."
-            );
-
-        } else {
-
-            player.sendMessage(
-                    PREFIX + ChatColor.RED +
-                    "You don't have a companion!"
-            );
-        }
+        player.sendMessage(prefix()
+                + (had
+                ? color("&eYour companion was removed.")
+                : color("&cYou don't have a companion!")));
     }
 
     private void removeCompanionSilently(Player player) {
+        UUID owner = player.getUniqueId();
 
-        UUID playerUUID = player.getUniqueId();
+        NPC npc = getCompanion(owner);
 
-        NPC npc = getCompanion(playerUUID);
-
-        companions.remove(playerUUID);
-        companionNames.remove(playerUUID);
-        following.remove(playerUUID);
+        companions.remove(owner);
+        companionNames.remove(owner);
+        following.remove(owner);
+        talkCooldowns.remove(owner);
 
         if (npc != null) {
             npc.destroy();
         }
     }
 
-    private NPC getCompanion(UUID playerUUID) {
+    // --------------------------------------------------
+    // UTILITIES
+    // --------------------------------------------------
 
-        Integer npcId = companions.get(playerUUID);
+    private NPC getCompanion(UUID owner) {
+        Integer id = companions.get(owner);
 
-        if (npcId == null) {
+        if (id == null) {
             return null;
         }
 
         return CitizensAPI.getNPCRegistry()
-                .getById(npcId);
+                .getById(id);
     }
 
     private boolean hasCompanion(Player player) {
-
         NPC npc = getCompanion(
-                player.getUniqueId()
-        );
+                player.getUniqueId());
 
         return npc != null && npc.isSpawned();
     }
 
-    private String capitalize(String text) {
-
-        if (text == null || text.isEmpty()) {
-            return text;
-        }
-
-        return text.substring(0, 1).toUpperCase(
-                Locale.ROOT
-        ) + text.substring(1);
-    }
-
-    private ChatColor getCharacterColor(String name) {
-
-        return switch (name.toLowerCase(Locale.ROOT)) {
-
-            case "luna" ->
-                    ChatColor.LIGHT_PURPLE;
-
-            case "yuki" ->
-                    ChatColor.AQUA;
-
-            case "sakura" ->
-                    ChatColor.RED;
-
-            case "kira" ->
-                    ChatColor.GOLD;
-
-            default ->
-                    ChatColor.DARK_PURPLE;
-        };
-    }
-
     private void sendHelp(Player player) {
+        player.sendMessage(
+                color("&d&lCompanionGirls &8» &7Commands"));
 
         player.sendMessage(
-                ChatColor.translateAlternateColorCodes(
-                        '&',
-                        "&d&lCompanionGirls &8» &7Commands"
-                )
-        );
+                color("&d/companion spawn <name>"));
 
         player.sendMessage(
-                ChatColor.translateAlternateColorCodes(
-                        '&',
-                        "&d/companion spawn <name>"
-                )
-        );
+                color("&d/companion follow"));
 
         player.sendMessage(
-                ChatColor.translateAlternateColorCodes(
-                        '&',
-                        "&d/companion follow"
-                )
-        );
+                color("&d/companion stay"));
 
         player.sendMessage(
-                ChatColor.translateAlternateColorCodes(
-                        '&',
-                        "&d/companion stay"
-                )
-        );
+                color("&d/companion talk"));
 
         player.sendMessage(
-                ChatColor.translateAlternateColorCodes(
-                        '&',
-                        "&d/companion talk"
-                )
-        );
+                color("&d/companion remove"));
 
         player.sendMessage(
-                ChatColor.translateAlternateColorCodes(
-                        '&',
-                        "&d/companion remove"
-                )
-        );
-
-        player.sendMessage(
-                ChatColor.translateAlternateColorCodes(
-                        '&',
-                        "&d/companion list"
-                )
-        );
+                color("&d/companion list"));
     }
+
+    // --------------------------------------------------
+    // TAB COMPLETION
+    // --------------------------------------------------
 
     @Override
     public List<String> onTabComplete(
@@ -853,7 +860,6 @@ public final class CompanionGirlsPlugin extends JavaPlugin
             String[] args) {
 
         if (args.length == 1) {
-
             return filter(
                     List.of(
                             "spawn",
@@ -861,25 +867,22 @@ public final class CompanionGirlsPlugin extends JavaPlugin
                             "stay",
                             "talk",
                             "remove",
-                            "list"
-                    ),
-                    args[0]
-            );
+                            "list"),
+                    args[0]);
         }
 
-        if (args.length == 2 &&
-                args[0].equalsIgnoreCase("spawn")) {
+        if (args.length == 2
+                && args[0].equalsIgnoreCase("spawn")) {
 
-            return filter(
-                    List.of(
-                            "Luna",
-                            "Yuki",
-                            "Sakura",
-                            "Kira",
-                            "Miyu"
-                    ),
-                    args[1]
-            );
+            List<String> enabled = new ArrayList<>();
+
+            for (String name : CHARACTERS) {
+                if (characterEnabled(name)) {
+                    enabled.add(capitalize(name));
+                }
+            }
+
+            return filter(enabled, args[1]);
         }
 
         return Collections.emptyList();
@@ -889,19 +892,19 @@ public final class CompanionGirlsPlugin extends JavaPlugin
             List<String> options,
             String input) {
 
-        List<String> results = new ArrayList<>();
+        List<String> result = new ArrayList<>();
+
+        String prefix = input.toLowerCase(
+                Locale.ROOT);
 
         for (String option : options) {
+            if (option.toLowerCase(
+                    Locale.ROOT).startsWith(prefix)) {
 
-            if (option.toLowerCase(Locale.ROOT)
-                    .startsWith(
-                            input.toLowerCase(Locale.ROOT)
-                    )) {
-
-                results.add(option);
+                result.add(option);
             }
         }
 
-        return results;
+        return result;
     }
 }
