@@ -4,7 +4,7 @@ version: 1.0.0
 main: me.aimvortex.companiongirls.CompanionGirlsPlugin
 api-version: '1.21'
 author: AimVortex
-description: Custom companion NPCs with player-like movement, skins and dialogues.
+description: Player-like companion NPCs with skins, navigation and dialogues.
 
 depend:
   - Citizens
@@ -16,13 +16,3 @@ commands:
     aliases:
       - companions
       - cg
-
-permissions:
-  companiongirls.admin:
-    description: Allows full access to CompanionGirls
-    default: op
-
-  companiongirls.use:
-    description: Allows players to use companion features
-    default: true
-    
