@@ -1,0 +1,80 @@
+
+# CompanionGirls Configuration
+# Author: AimVortex
+# Minecraft: Paper 1.21.11
+
+settings:
+  language: en
+  prefix: "&d&lCompanionGirls &8» &r"
+
+  companion:
+    max-per-player: 1
+    invulnerable: true
+    follow-enabled: true
+    follow-distance: 3.0
+    teleport-distance: 16.0
+    save-on-restart: true
+
+  particles:
+    enabled: true
+    type: HEART
+    amount: 3
+    interval: 40
+
+  interaction:
+    enabled: true
+    dialogue-cooldown: 3
+    owner-only: true
+
+characters:
+
+  luna:
+    display-name: "&d&lLuna"
+    color: "#AA00FF"
+    particle: HEART
+    personality: "Friendly"
+    dialogue:
+      - "&dThe moon looks beautiful tonight!"
+      - "&dLet's explore together!"
+      - "&dI love this magical world!"
+
+  yuki:
+    display-name: "&b&lYuki"
+    color: "#55DCFF"
+    particle: SNOWFLAKE
+    personality: "Calm"
+    dialogue:
+      - "&bStay warm! It's cold here."
+      - "&bThe snow looks beautiful!"
+      - "&bLet's go on an adventure!"
+
+  sakura:
+    display-name: "&c&lSakura"
+    color: "#FF69B4"
+    particle: CHERRY_LEAVES
+    personality: "Cheerful"
+    dialogue:
+      - "&cLet's explore this world!"
+      - "&cThis place is so beautiful!"
+      - "&cAdventure time!"
+
+  kira:
+    display-name: "&6&lKira"
+    color: "#FFD700"
+    particle: END_ROD
+    personality: "Brave"
+    dialogue:
+      - "&6I'll protect our adventure!"
+      - "&6Let's find something amazing!"
+      - "&6Ready for the next challenge?"
+
+  miyu:
+    display-name: "&5&lMiyu"
+    color: "#B464FF"
+    particle: WITCH
+    personality: "Magical"
+    dialogue:
+      - "&5Magic is everywhere!"
+      - "&5I have a little surprise!"
+      - "&5Let's discover something new!"
+      
