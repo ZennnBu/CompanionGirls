@@ -395,6 +395,8 @@ public final class CompanionGirlsPlugin extends JavaPlugin
 
         switch (args[0].toLowerCase(Locale.ROOT)) {
 
+            case "help" -> sendHelp(player);
+
             case "spawn" -> {
                 if (args.length < 2) {
                     player.sendMessage(prefix()
@@ -486,7 +488,20 @@ public final class CompanionGirlsPlugin extends JavaPlugin
         UUID owner = player.getUniqueId();
 
         if (companions.containsKey(owner)) {
-            removeCompanionSilently(player);
+            if (!player.isOp()) {
+                player.sendMessage(prefix()
+                        + color("&cYou already have a companion!"));
+                player.sendMessage(prefix()
+                        + color("&7Use &d/cm remove &7before summoning another."));
+                return;
+            }
+
+            // OP multi-companion storage is added in the next implementation
+            // phase. For now, prevent accidental destruction of an existing
+            // companion rather than silently replacing it.
+            player.sendMessage(prefix()
+                    + color("&eOP multi-summon support is being added next."));
+            return;
         }
 
         String skinName = getConfig().getString(
@@ -598,7 +613,7 @@ public final class CompanionGirlsPlugin extends JavaPlugin
                 leather(Material.LEATHER_CHESTPLATE, armorColor));
 
         npcPlayer.getInventory().setLeggings(
-                leather(Material.LEATHER_LEGGINGS, armorColor));
+                      leather(Material.LEATHER_LEGGINGS, armorColor));
 
         npcPlayer.getInventory().setBoots(
                 leather(Material.LEATHER_BOOTS, armorColor));
@@ -828,23 +843,14 @@ public final class CompanionGirlsPlugin extends JavaPlugin
         player.sendMessage(
                 color("&d&lCompanionGirls &8» &7Commands"));
 
-        player.sendMessage(
-                color("&d/companion spawn <name>"));
-
-        player.sendMessage(
-                color("&d/companion follow"));
-
-        player.sendMessage(
-                color("&d/companion stay"));
-
-        player.sendMessage(
-                color("&d/companion talk"));
-
-        player.sendMessage(
-                color("&d/companion remove"));
-
-        player.sendMessage(
-                color("&d/companion list"));
+        player.sendMessage(color("&d/cm help &7- Show commands"));
+        player.sendMessage(color("&d/cm spawn <name> &7- Summon a companion"));
+        player.sendMessage(color("&d/cm list &7- List available companions"));
+        player.sendMessage(color("&d/cm follow &7- Make your companion follow"));
+        player.sendMessage(color("&d/cm stay &7- Make your companion stay"));
+        player.sendMessage(color("&d/cm talk &7- Talk to your companion"));
+        player.sendMessage(color("&d/cm remove &7- Remove your companion"));
+        player.sendMessage(color("&8More companion controls and tasks are being added."));
     }
 
     // --------------------------------------------------
@@ -861,6 +867,7 @@ public final class CompanionGirlsPlugin extends JavaPlugin
         if (args.length == 1) {
             return filter(
                     List.of(
+                            "help",
                             "spawn",
                             "follow",
                             "stay",
@@ -906,4 +913,4 @@ public final class CompanionGirlsPlugin extends JavaPlugin
 
         return result;
     }
-}
+        }
